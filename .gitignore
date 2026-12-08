@@ -25,3 +25,5 @@ data.json
 # filelock's sentinel for data.json writes; left behind on POSIX, always empty.
 data.json.lock
 schedule.json
+# Written by update.py on an install from the release zip
+.update-manifest.json

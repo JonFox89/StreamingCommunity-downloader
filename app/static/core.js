@@ -172,7 +172,17 @@ function scPrompt(msg, defaultVal='') {
 
 function escapeHtml(s) {
   if (!s) return '';
-  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+// A URL as a CSS url() value. encodeURI leaves ' ( ) alone, so on its own it
+// lets a source-supplied image URL close url('...') and write CSS of its own
+// (GHSA-gqxx-2fh9-9hh8). The result still goes through escapeHtml when it
+// lands in a style attribute: the HTML parser decodes it before CSS sees it.
+function cssUrl(u) {
+  const safe = encodeURI(String(u)).replace(/['()]/g,
+    c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  return `url("${safe}")`;
 }
 function formatSize(bytes) {
   if (bytes == null) return '—';
@@ -364,6 +374,47 @@ const LANG_NAMES = {
 const langName = c => c.startsWith('forced-')
   ? `${langName(c.slice(7))} (forzati)`
   : LANG_NAMES[c] || c;
+
+// ── Download preferences (#54, #55) ──────────────────────────────────────────
+//
+// The tracks a form starts with selected, and the download window. One fetch per
+// session for the tracks: saving them in Settings drops it (resetDownloadPrefs).
+// The window's state is time-dependent, so whoever reports it asks fresh.
+
+let _dlPrefsPromise = null;
+let _dlPrefs = null;
+
+function loadDownloadPrefs(fresh = false) {
+  if (fresh || !_dlPrefsPromise) {
+    _dlPrefsPromise = api.get('/api/download/preferences')
+      .then(p => { _dlPrefs = p; return p; })
+      .catch(() => _dlPrefs);
+  }
+  return _dlPrefsPromise;
+}
+
+function resetDownloadPrefs() { _dlPrefsPromise = null; }
+
+// "alle 01:00" today, "domani alle 01:00", else "lun 8 alle 01:00".
+function fmtOpening(iso) {
+  const at = new Date(iso);
+  const time = at.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  const day = d => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((day(at) - day(new Date())) / 86400000);
+  if (days === 0) return `alle ${time}`;
+  if (days === 1) return `domani alle ${time}`;
+  return `${at.toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric' })} alle ${time}`;
+}
+
+// What a toast adds after queueing something that starts "now": nothing while
+// downloads may start, else when they will. Asked fresh - the window moves.
+async function windowNote(scheduledAt) {
+  if (scheduledAt) return '';
+  const prefs = await loadDownloadPrefs(true);
+  const w = prefs?.window;
+  if (!w || !w.enabled || w.open || !w.next_opening) return '';
+  return ` · fuori orario, parte ${fmtOpening(w.next_opening)}`;
+}
 
 
 // formatSize() stops at GB and is used for file rows; volumes are routinely in
